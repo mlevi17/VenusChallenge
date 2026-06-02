@@ -9,10 +9,31 @@ def main():
 
     try:
         while True:
-            update = simulator.recv_json()
-            if update:
-                print(f"Received update: {update}")
-                simulator.send_text("test")
+            packet = simulator.recv_json()
+            if packet:
+                packet_type = packet.get("type", "unknown")
+                
+                if packet_type == "hello":
+                    print(f"[hello] from {simulator.remote_host}:{simulator.remote_port}", flush=True)
+                    simulator.send_json({
+                        "type": "command",
+                        "action": "scan"
+                    })
+                elif packet_type == "busy":
+                    scanData = packet.get("rays", [])
+                    #process scan data and update grid
+                    print(f"[busy] from {simulator.remote_host}:{simulator.remote_port}", flush=True)
+                elif packet_type == "blocked":
+                    scanData = packet.get("rays", [])
+                    #process scan data and update grid
+                    print(f"[blocked] from {simulator.remote_host}:{simulator.remote_port}", flush=True)
+                elif packet_type == "free":
+                    scanData = packet.get("rays", [])
+                    #process scan data and update grid
+                    print(f"[free] from {simulator.remote_host}:{simulator.remote_port}", flush=True)
+                    print()
+                else:
+                    print(f"[unknown] from {simulator.remote_host}:{simulator.remote_port} - {packet}", flush=True)
     except ValueError as err:
         print(err)         
     

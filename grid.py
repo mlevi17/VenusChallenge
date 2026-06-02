@@ -1,4 +1,5 @@
-from model import BUFFER_AREA, Cell, OBSTACLE, BUFFER, FREE, UNKNOWN
+import helper
+from model import BUFFER_AREA, CELL_SIZE, Cell, OBSTACLE, BUFFER, FREE, UNKNOWN, Coordinate, Coordinate
 
 class Grid:
 
@@ -66,3 +67,26 @@ class Grid:
     
     def known_cells(self):
         return self.cells.keys()
+    
+    #Todo assumes unity sends cord of sensor but will send robot coord
+    def apply_scan(self, packet:dict):
+        for ray in packet.get("rays", []):
+            coord = Coordinate(ray.get("x"), ray.get("y"))
+            theta = ray.get("theta") # world angle
+            distance = ray.get("distance")
+            is_cliff = ray.get("isCliff", False)
+
+            print(f"[scan:ray] robot=({coord.x}, {coord.y}), theta={theta}, distance={distance}, isCliff={is_cliff}")
+
+            dir_x, dir_y = helper.angle_to_vector(theta)
+            if is_cliff:
+                self.set(coord.to_cell(), OBSTACLE)
+            if distance < 0: #no obstacle hit
+                for x, y in helper.voxel_ray_cast(coord, (dir_x, dir_y), distance, cell_size=CELL_SIZE):
+                    self.set(Cell(x, y), FREE)
+                continue
+            else:
+                for x, y in helper.voxel_ray_cast(coord, (dir_x, dir_y), distance - 1e-9, cell_size=CELL_SIZE):
+                    self.set(Cell(x, y), FREE)
+                hit_cell = Coordinate(coord.x + dir_x * distance, coord.y + dir_y * distance).to_cell()
+                self.set(hit_cell, OBSTACLE)
