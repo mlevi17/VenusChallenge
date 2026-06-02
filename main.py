@@ -3,13 +3,16 @@ import udp
 
 
 def main():
-    grid = grid.Grid()
+    terrain = grid.Grid()
     simulator = udp.UDPClient(local_host="127.0.0.1", local_port=5005)
     print(f"Listening for simulator updates on {simulator.local_host}:{simulator.local_port}...")
 
     try:
         while True:
-            packet = simulator.recv_json()
+            msg = simulator.recv_json()
+            if msg is None:
+                continue
+            packet, addr = msg
             if packet:
                 packet_type = packet.get("type", "unknown")
                 
@@ -21,7 +24,7 @@ def main():
                     })
                 elif packet_type == "busy":
                     scanData = packet.get("rays", [])
-                    #process scan data and update grid
+                    terrain.apply_scan(packet)
                     print(f"[busy] from {simulator.remote_host}:{simulator.remote_port}", flush=True)
                 elif packet_type == "blocked":
                     scanData = packet.get("rays", [])

@@ -71,7 +71,7 @@ class Grid:
     #Todo assumes unity sends cord of sensor but will send robot coord
     def apply_scan(self, packet:dict):
         for ray in packet.get("rays", []):
-            coord = Coordinate(ray.get("x"), ray.get("y"))
+            coord = Coordinate(ray.get("x"), ray.get("z"))
             theta = ray.get("theta") # world angle
             distance = ray.get("distance")
             is_cliff = ray.get("isCliff", False)
