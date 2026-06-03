@@ -8,7 +8,7 @@ class FrontierExplorer:
     def __init__(self, grid):
         self.grid = grid
     
-    def closest_free_cell(self, robot: Cell, max_radius: int = 6) -> Optional[Coordinate]:
+    def closest_free_cell(self, robot: Cell, max_radius: int = 10) -> Optional[Coordinate]:
         for i in range(1, max_radius):
             for dx in range(-i, i + 1):
                 for dy in range(-i, i + 1):

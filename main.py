@@ -5,18 +5,20 @@ from frontier import FrontierExplorer
 import grid as Grid
 from model import BUFFER_AREA, CELL_SIZE, Cell, Coordinate
 import udp
+from clustersort import GlobalPointAccumulator
 from helper import debug
 
 
 def main():
     grid = Grid.Grid()
     explorer = FrontierExplorer(grid)
+    cluster = GlobalPointAccumulator(min_points_for_certainty=6)
     simulator = udp.UDPClient(local_host="127.0.0.1", local_port=5005)
     visualizer = udp.UDPClient(local_host="127.0.0.1", local_port=5007, remote_host=VISUALIZER_HOST, remote_port=VISUALIZER_PORT)
     debug(f"Listening for simulator updates on {simulator.local_host}:{simulator.local_port}...")
 
     last_periodic = 0.0
-
+    last_cluster = 0.0
     try:
         while True:
             msg = simulator.recv_json()   # returns None on the 0.1s timeout
@@ -29,6 +31,11 @@ def main():
             if now - last_periodic >= DEBUG_INTERVAL:
                 publish_debug(grid, visualizer)
                 last_periodic = now
+            if now - last_cluster >= 6.0:
+                cluster.add_ready_coordinates(grid.obstacles)
+                grid.obstacles.clear()
+                cluster.process_and_evaluate_blocks()
+                last_cluster = now
 
     except KeyboardInterrupt:
         debug("Server stopped.")
@@ -82,12 +89,13 @@ def handle_packet(grid, explorer, simulator, packet):
         # in a buffer, crawl out to the nearest free cell (matches wellp); normal
         # planning resumes on the next scan. An empty path still keeps the Unity
         # request loop alive.
-        escape = explorer.closest_free_cell(robot).to_coordinate() if grid.is_buffer(robot) else None
+        escape = explorer.closest_free_cell(robot) if grid.is_buffer(robot) else None
         if escape is not None:
+            esc = escape.to_coordinate()
             simulator.send_json({
                 "type": "command",
                 "action": "move",
-                "path": [{"x": escape.x, "y": escape.y}],
+                "path": [{"x": esc.x, "y": esc.y}],
                 "message": "escape_buffer",
                 "sequence": sequence,
             })

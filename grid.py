@@ -4,7 +4,7 @@ import math
 from typing import Iterable, Optional
 
 from helper import debug, angle_to_vector, voxel_ray_cast
-from model import BUFFER_AREA, CELL_SIZE, CELL_TYPE_NAMES, SCAN_RANGE, Cell, OBSTACLE, BUFFER, FREE, UNKNOWN, Coordinate
+from model import ARM_SIZE, BUFFER_AREA, CELL_SIZE, CELL_TYPE_NAMES, SCAN_RANGE, Cell, OBSTACLE, BUFFER, FREE, UNKNOWN, Coordinate
 
 class Grid:
 
@@ -16,7 +16,8 @@ class Grid:
         self.modified_cells: set[Cell] = set()
         self.min_x = self.max_x = 0
         self.min_y = self.max_y = 0
-    
+        self.obstacles: list[tuple[float, float]] = []
+
     def get(self, cell: Cell) -> int:
         return self.cells.get(cell, -1)
     
@@ -79,29 +80,33 @@ class Grid:
             for dy in range(-radius, radius + 1):
                 cell = Coordinate(center.x + dx * CELL_SIZE, center.y + dy * CELL_SIZE).to_cell()
                 self.set(cell, FREE)
-    #Todo assumes unity sends cord of sensor but will send robot coord
-    #To minimize collision deduct buffersize from maxdistance
+
     def apply_scan(self, packet:dict):
         for ray in packet.get("rays", []):
-            coord = Coordinate(ray.get("x"), ray.get("z"))
+            robot = Coordinate(ray.get("x"), ray.get("z")) #robot center
             theta = ray.get("theta") # world angle
             distance = ray.get("distance")
             is_cliff = ray.get("color", "WHITE") == "BLACK"
 
-            debug(f"[scan:ray] robot=({coord.x}, {coord.y}), theta={theta}, distance={distance}, isCliff={is_cliff}")
-
             dir_x, dir_y = angle_to_vector(theta)
+            # The sensor sits at the end of the arm, offset from the robot
+            # center along the scan direction. Rays originate there.
+            origin = Coordinate(robot.x + dir_x * ARM_SIZE, robot.y + dir_y * ARM_SIZE)
+
+            debug(f"[scan:ray] robot=({robot.x}, {robot.y}), sensor=({origin.x}, {origin.y}), theta={theta}, distance={distance}, isCliff={is_cliff}")
+
             if is_cliff:
-                self.set(coord.to_cell(), OBSTACLE)
+                self.set(origin.to_cell(), OBSTACLE)
             if distance < 0: #no obstacle hit
-                for x, y in voxel_ray_cast(coord, (dir_x, dir_y), SCAN_RANGE, cell_size=CELL_SIZE):
+                for x, y in voxel_ray_cast(origin, (dir_x, dir_y), SCAN_RANGE-ARM_SIZE , cell_size=CELL_SIZE):
                     self.set(Cell(x, y), FREE)
                 continue
             else:
-                for x, y in voxel_ray_cast(coord, (dir_x, dir_y), distance - 1e-9, cell_size=CELL_SIZE):
+                for x, y in voxel_ray_cast(origin, (dir_x, dir_y), distance - 1e-9, cell_size=CELL_SIZE):
                     self.set(Cell(x, y), FREE)
-                hit_cell = Coordinate(coord.x + dir_x * distance, coord.y + dir_y * distance).to_cell()
-                self.set(hit_cell, OBSTACLE)
+                hit_cell = Coordinate(origin.x + dir_x * distance, origin.y + dir_y * distance)
+                self.obstacles.append((hit_cell.x, hit_cell.y))
+                self.set(hit_cell.to_cell(), OBSTACLE)
 
     def bounded_area(
             self,

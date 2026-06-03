@@ -8,6 +8,7 @@ UNKNOWN = -1
 BUFFER_AREA = 8
 CELL_SIZE = 3
 SCAN_RANGE = 30
+ARM_SIZE = 8
 
 CELL_TYPE_NAMES = {
     OBSTACLE: "obstacle",
@@ -15,6 +16,8 @@ CELL_TYPE_NAMES = {
     FREE: "free",
     UNKNOWN: "unknown",
 }
+
+
 
 @dataclass (frozen=True)
 class Cell:

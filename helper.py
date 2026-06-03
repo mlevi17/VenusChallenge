@@ -2,7 +2,7 @@ import math
 from constant import DEBUGMODE
 
 def debug(message, flush=True):
-    if  __debug__ or DEBUGMODE:
+    if DEBUGMODE:
         print(message, flush=flush)
 
 def clamp(value, min_value, max_value):
