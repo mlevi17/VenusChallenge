@@ -1,4 +1,9 @@
 import math
+from constant import DEBUGMODE
+
+def debug(message, flush=True):
+    if  __debug__ or DEBUGMODE:
+        print(message, flush=flush)
 
 def clamp(value, min_value, max_value):
     return max(min_value, min(value, max_value))
@@ -14,8 +19,8 @@ def voxel_ray_cast(origin, direction, max_distance, cell_size):
     map_x = int(math.floor(cx))
     map_y = int(math.floor(cy))
 
-    delta_dist_x = abs(cell_size / direction[0]) if direction[0] != 0 else float('inf')
-    delta_dist_y = abs(cell_size / direction[1]) if direction[1] != 0 else float('inf')
+    delta_dist_x = abs(1 / direction[0]) if direction[0] != 0 else float('inf')
+    delta_dist_y = abs(1 / direction[1]) if direction[1] != 0 else float('inf')
 
     if direction[0] < 0:
         step_x = -1

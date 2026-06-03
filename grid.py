@@ -1,5 +1,10 @@
-import helper
-from model import BUFFER_AREA, CELL_SIZE, Cell, OBSTACLE, BUFFER, FREE, UNKNOWN, Coordinate, Coordinate
+from __future__ import annotations
+from collections import deque
+import math
+from typing import Iterable, Optional
+
+from helper import debug, angle_to_vector, voxel_ray_cast
+from model import BUFFER_AREA, CELL_SIZE, CELL_TYPE_NAMES, SCAN_RANGE, Cell, OBSTACLE, BUFFER, FREE, UNKNOWN, Coordinate
 
 class Grid:
 
@@ -15,27 +20,28 @@ class Grid:
     def get(self, cell: Cell) -> int:
         return self.cells.get(cell, -1)
     
-    # Only set the values if its higher or if force
-    def set(self, cell: Cell, value: int, force=False):
-        previous = self.get(cell)
+    # Never downgrade a cell to a lower-priority value unless forced.
+    def set(self, cell: Cell, value: int, force: bool = False):
+        previous = self.cells.get(cell)  # None when the cell was never seen
 
-        if previous and previous > value and not force:
+        if not force and previous is not None and value < previous:
             return
-        if previous is None or previous != value or force:
+        if previous != value:  # a brand-new cell (None) counts as a change
             self.modified_cells.add(cell)
-        
+
         self.cells[cell] = value
-        self.expand_bounds(cell)
+        self._expand_bounds(cell)
         if value == OBSTACLE:
             self._inflate_buffer(cell, BUFFER_AREA)
-    
+
     def _inflate_buffer(self, cell: Cell, buffer: int):
         for dx in range(-buffer, buffer + 1):
             for dy in range(-buffer, buffer + 1):
                 if dx == 0 and dy == 0:
                     continue
-                n = Cell(cell.x + dx, cell.y + dy)
-                self.set(n, BUFFER)
+                if abs(dx) + abs(dy) > buffer:  # diamond, not a full square
+                    continue
+                self.set(Cell(cell.x + dx, cell.y + dy), BUFFER)
 
     def _expand_bounds(self, cell: Cell):
         self.min_x = min(self.min_x, cell.x)
@@ -68,25 +74,133 @@ class Grid:
     def known_cells(self):
         return self.cells.keys()
     
+    def set_spawn_area(self, center: Coordinate, radius: int):
+        for dx in range(-radius, radius + 1):
+            for dy in range(-radius, radius + 1):
+                cell = Coordinate(center.x + dx * CELL_SIZE, center.y + dy * CELL_SIZE).to_cell()
+                self.set(cell, FREE)
     #Todo assumes unity sends cord of sensor but will send robot coord
+    #To minimize collision deduct buffersize from maxdistance
     def apply_scan(self, packet:dict):
         for ray in packet.get("rays", []):
             coord = Coordinate(ray.get("x"), ray.get("z"))
             theta = ray.get("theta") # world angle
             distance = ray.get("distance")
-            is_cliff = ray.get("isCliff", False)
+            is_cliff = ray.get("color", "WHITE") == "BLACK"
 
-            print(f"[scan:ray] robot=({coord.x}, {coord.y}), theta={theta}, distance={distance}, isCliff={is_cliff}")
+            debug(f"[scan:ray] robot=({coord.x}, {coord.y}), theta={theta}, distance={distance}, isCliff={is_cliff}")
 
-            dir_x, dir_y = helper.angle_to_vector(theta)
+            dir_x, dir_y = angle_to_vector(theta)
             if is_cliff:
                 self.set(coord.to_cell(), OBSTACLE)
             if distance < 0: #no obstacle hit
-                for x, y in helper.voxel_ray_cast(coord, (dir_x, dir_y), distance, cell_size=CELL_SIZE):
+                for x, y in voxel_ray_cast(coord, (dir_x, dir_y), SCAN_RANGE, cell_size=CELL_SIZE):
                     self.set(Cell(x, y), FREE)
                 continue
             else:
-                for x, y in helper.voxel_ray_cast(coord, (dir_x, dir_y), distance - 1e-9, cell_size=CELL_SIZE):
+                for x, y in voxel_ray_cast(coord, (dir_x, dir_y), distance - 1e-9, cell_size=CELL_SIZE):
                     self.set(Cell(x, y), FREE)
                 hit_cell = Coordinate(coord.x + dir_x * distance, coord.y + dir_y * distance).to_cell()
                 self.set(hit_cell, OBSTACLE)
+
+    def bounded_area(
+            self,
+            start: Cell,
+            extras: Iterable[Cell],
+            margin: int
+    ):
+        xs = [start.x, self.min_x, self.max_x] + [c.x for c in extras]
+        ys = [start.y, self.min_y, self.max_y] + [c.y for c in extras]
+        return min(xs) - margin, max(xs) + margin, min(ys) - margin, max(ys) + margin
+
+
+    def multi_target_bfs(
+            self,
+            start: Cell,
+            targets: set[Cell],
+            allow_unknown=False,
+            allow_buffer=False,
+            search_margin: int = 4
+    ):
+
+        min_x, max_x, min_y, max_y = self.bounded_area(start, targets, margin=search_margin)
+
+        queue = deque([start])
+        came_from: dict[Cell, Optional[Cell]] = {start: None}
+        cost: dict[Cell, int] = {start: 0}
+        travel_costs: dict[Cell, int] = {}
+        remmaining = set(targets)
+
+        while queue and remmaining:
+            current = queue.popleft()
+
+            if current in remmaining:
+                travel_costs[current] = cost[current]
+                remmaining.remove(current)
+            
+            for neighbor in self.neighbors(current):
+                if neighbor in came_from:
+                    continue
+                if not (min_x <= neighbor.x <= max_x and min_y <= neighbor.y <= max_y):
+                    continue
+                if (
+                    neighbor not in targets
+                    and not self.is_traversable(neighbor, allow_buffer=allow_buffer, allow_unknown=allow_unknown)
+                ):
+                    continue
+                
+                came_from[neighbor] = current
+                cost[neighbor] = cost[current] + 1
+                queue.append(neighbor)
+        return travel_costs, came_from
+
+    def estimate_info_gain(self, cell: Cell, radius: int = 10) -> float:
+        gain = 0
+        for dy in range(-radius, radius + 1):
+            for dx in range(-radius, radius + 1):
+                if abs(dx) + abs(dy) > radius:
+                    continue
+                c = Cell(cell.x + dx, cell.y + dy)
+                if not self.is_unknown(c):
+                    continue
+                if any(self.is_free(n) for n in self.neighbors(c, cardinal_only=True)):
+                    gain += 1
+        return gain
+    
+    def los(
+        self,
+        a: Coordinate,
+        b: Coordinate,
+        allow_buffer=False,
+    ) -> bool:
+
+
+        dx = b.x - a.x
+        dy = b.y - a.y
+        distance = math.hypot(dx, dy)
+
+        if distance < 1e-9:
+            return True
+        
+        dir_x = dx / distance
+        dir_y = dy / distance
+
+        for x, y in voxel_ray_cast(a, (dir_x, dir_y), distance, cell_size=CELL_SIZE):
+            if not self.is_traversable(Cell(x, y), allow_buffer=allow_buffer):
+                return False
+        return True
+    
+    def debug_cells(self, limit: int) -> list[dict]:
+        coords = list(self.modified_cells)
+        if len(coords) > limit:
+            coords = coords[:limit]
+        return [
+            {
+                "x": c.x,
+                "y": c.y,
+                "cellType": CELL_TYPE_NAMES.get(self.get(c), "unknown"),
+                "confidence": 1.0,
+                "cost": 0,
+            }
+            for c in coords
+        ]

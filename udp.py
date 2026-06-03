@@ -9,14 +9,16 @@ class UDPClient:
         local_host: str,
         local_port: int,
         timeout: float = 0.1,
-        receive_buffer_size: int = 65535
+        receive_buffer_size: int = 65535,
+        remote_host: Optional[str] = None,
+        remote_port: Optional[int] = None,
     ):
         self.local_host = local_host
         self.local_port = local_port
         self.timeout = timeout
         self.receive_buffer_size = receive_buffer_size
-        self.remote_host = None
-        self.remote_port = None
+        self.remote_host = remote_host
+        self.remote_port = remote_port
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         self.sock.bind((self.local_host, self.local_port))
