@@ -1,6 +1,8 @@
 import math
 from dataclasses import dataclass
 from enum import Enum
+
+from helper import debug
 # -- According to gemini these next 2 '#' should be included but it doesn't work for just this seperate code --
 
 # from sklearn.cluster import DBSCAN
@@ -31,11 +33,15 @@ class VerifiedBlock:
     status: UpdateStatus  # Added to track if it's new or an upgrade
 
 class GlobalPointAccumulator:
-    def __init__(self, min_points_for_certainty: int = 10):
+    def __init__(self, min_points_for_certainty: int = 10, visualizer=None):
         self.all_historical_points = []
-        self.spatial_filter = set() 
+        self.spatial_filter = set()
         self.min_points_for_certainty = min_points_for_certainty
         self.reported_history = []
+        # Optional udp.UDPClient used to forward confirmed/upgraded blocks to the
+        # Unity visualizer. When None (e.g. the standalone __main__ test below)
+        # detections are only printed, never sent.
+        self.visualizer = visualizer
 
     def add_ready_coordinates(self, incoming_hit_points: list[tuple[float, float]]):
         for pt in incoming_hit_points:
@@ -162,6 +168,35 @@ class GlobalPointAccumulator:
             print(f"Status Change: {old_type.value.upper()} -> {block.object_type.value.upper()}")
             print(f"New Size: {block.estimated_size:.1f}cm")
             print(f"Location: ({block.coords[0]:.1f}, {block.coords[1]:.1f})\n")
+
+        self._send_to_visualizer(block, old_type)
+
+    def _send_to_visualizer(self, block: VerifiedBlock, old_type: CellType = None):
+        """Forward a confirmed/upgraded block to the Unity visualizer.
+
+        Mirrors the map-event schema the visualizer already understands: a
+        `status` tag (NEW_CONFIRMED / UPGRADED), the object `type`, its centre
+        `x`/`y` in world units and the estimated `size` in cm. Upgrades also
+        carry the previous `old_type` so the visualizer can recolour in place.
+        No-op when no visualizer was wired in.
+        """
+        if self.visualizer is None:
+            return
+
+        msg = {
+            "status": block.status.value,
+            "type":   block.object_type.value,
+            "x":      round(float(block.coords[0]), 2),
+            "y":      round(float(block.coords[1]), 2),
+            "size":   round(float(block.estimated_size), 2),
+        }
+        if old_type is not None:
+            msg["old_type"] = old_type.value
+
+        try:
+            self.visualizer.send_json(msg)
+        except Exception as e:
+            debug(f"[cluster] visualizer send failed: {e}")
 
 
 # --- TESTING THE IMPLEMENTATION ---

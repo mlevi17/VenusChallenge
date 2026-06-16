@@ -1,21 +1,28 @@
 import time
 
-from constant import DEBUG_INTERVAL, VISUALIZER_HOST, VISUALIZER_PORT
+from constant import DEBUG_INTERVAL, SIMULATING, VISUALIZER_HOST, VISUALIZER_PORT
 from frontier import FrontierExplorer
 import grid as Grid
 from model import BUFFER_AREA, CELL_SIZE, Cell, Coordinate
 import udp
 from clustersort import GlobalPointAccumulator
 from helper import debug
+from mqtt import MQTTBridge
 
 
 def main():
     grid = Grid.Grid()
     explorer = FrontierExplorer(grid)
-    cluster = GlobalPointAccumulator(min_points_for_certainty=6)
-    simulator = udp.UDPClient(local_host="127.0.0.1", local_port=5005)
     visualizer = udp.UDPClient(local_host="127.0.0.1", local_port=5007, remote_host=VISUALIZER_HOST, remote_port=VISUALIZER_PORT)
-    debug(f"Listening for simulator updates on {simulator.local_host}:{simulator.local_port}...")
+    cluster = GlobalPointAccumulator(min_points_for_certainty=6, visualizer=visualizer)
+    simulator = None
+    if SIMULATING:
+        debug("Running in SIMULATION MODE. Set SIMULATING=False to connect to the real MQTT bridge.")
+        simulator = udp.UDPClient(local_host="0.0.0.0", local_port=5005)
+    else:
+        debug("Running in REAL MODE. Set SIMULATING=True to connect to the simulator instead.")
+        simulator = MQTTBridge()
+    debug(f"Listening for messages...")
 
     last_periodic = 0.0
     last_cluster = 0.0
@@ -23,9 +30,9 @@ def main():
         while True:
             msg = simulator.recv_json()   # returns None on the 0.1s timeout
             if msg is not None:
-                packet, _addr = msg
+                packet, addr = msg
                 if packet:
-                    handle_packet(grid, explorer, simulator, packet)
+                    handle_packet(grid, explorer, simulator, packet, addr)
 
             now = time.time()
             if now - last_periodic >= DEBUG_INTERVAL:
@@ -44,14 +51,19 @@ def main():
         visualizer.close()
 
 
-def handle_packet(grid, explorer, simulator, packet):
-    """Process one incoming packet and send the matching response."""
+def handle_packet(grid, explorer, simulator, packet, addr):
+    """Process one incoming packet and send the matching response back to its sender.
+
+    `addr` is the sender token from recv_json ((host, port) for UDP, "A"/"B" for the
+    MQTT bridge); passing it to send_json keeps every reply bound to the robot whose
+    message we just processed instead of whichever one sent last.
+    """
     packet_type = packet.get("type", "unknown")
     sequence = int(packet.get("sequence", 0))
 
     if packet_type == "hello":
         debug(f"[hello] from {simulator.remote_host}:{simulator.remote_port} seq={sequence}")
-        simulator.send_json({"type": "command", "action": "ack", "sequence": sequence})
+        simulator.send_json({"type": "command", "action": "ack", "sequence": sequence}, addr=addr)
         return
 
     if packet_type != "scan":
@@ -66,6 +78,11 @@ def handle_packet(grid, explorer, simulator, packet):
     grid.apply_scan(packet)
 
     pose = packet.get("pose") or {}
+    grid.robot_pose = {
+        "x": pose.get("x", 0.0),
+        "y": pose.get("y", 0.0),
+        "theta": pose.get("theta", 0.0),
+    }
     robot = Coordinate(pose.get("x", 0.0), pose.get("y", 0.0)).to_cell()
     grid.set_spawn_area(robot, radius=2)
 
@@ -81,14 +98,11 @@ def handle_packet(grid, explorer, simulator, packet):
             "path": payload,
             "message": "explore_frontier",
             "sequence": sequence,
-        })
+        }, addr=addr)
         debug(f"[scan] seq={sequence} goal={goal.cell} waypoints={len(payload)} known={len(grid.cells)}")
     else:
-        # No reachable frontier. The usual cause is that a late hazard inflated a
-        # buffer around the robot, stranding it inside the safety margin. If we're
-        # in a buffer, crawl out to the nearest free cell (matches wellp); normal
-        # planning resumes on the next scan. An empty path still keeps the Unity
-        # request loop alive.
+        # No reachable frontier. Escape the buffer zone expanded around the robot
+        # Should only happen with initial spawn and pits
         escape = explorer.closest_free_cell(robot) if grid.is_buffer(robot) else None
         if escape is not None:
             esc = escape.to_coordinate()
@@ -98,7 +112,7 @@ def handle_packet(grid, explorer, simulator, packet):
                 "path": [{"x": esc.x, "y": esc.y}],
                 "message": "escape_buffer",
                 "sequence": sequence,
-            })
+            }, addr=addr)
             debug(f"[scan] seq={sequence} stuck in buffer, escaping to {escape}")
         else:
             simulator.send_json({
@@ -107,29 +121,42 @@ def handle_packet(grid, explorer, simulator, packet):
                 "path": [],
                 "message": "no_frontier",
                 "sequence": sequence,
-            })
+            }, addr=addr)
             debug(f"[scan] seq={sequence} no reachable frontier, known={len(grid.cells)}")
 
 def publish_debug(grid, visualizer):
-    """Push changed cells to the Unity GridVisualizer (fire-and-forget)."""
+    """Push changed cells + the latest robot pose to the Unity GridVisualizer.
+
+    `robotPose` carries the robot's world position and Unity-frame heading so the
+    visualizer can draw it. It's sent every tick a pose is known, even when no
+    cells changed, so the robot marker keeps moving while the map is static.
+    """
+    debug_cells = grid.debug_cells(500)
+    pose = grid.robot_pose
+
+    if not debug_cells and pose is None:
+        return
+
     cmd = {
         "type": "command",
         "action": "move",
         "path": [],
         "message": "periodic_debug",
-        "debugCells": grid.debug_cells(500),
+        "debugCells": debug_cells,
         "cellSize": CELL_SIZE,
     }
-    if not cmd["debugCells"]:
-        return
+    if pose is not None:
+        cmd["robotPose"] = pose
 
     try:
         visualizer.send_json(cmd)
-        for c in cmd["debugCells"]:
+        for c in debug_cells:
             grid.modified_cells.discard(Cell(c["x"], c["y"]))
-        debug(f"[periodic] sent {len(cmd['debugCells'])} debug cells to {VISUALIZER_HOST}:{VISUALIZER_PORT}")
+        debug(f"[periodic] sent {len(debug_cells)} debug cells + pose={pose is not None} to {VISUALIZER_HOST}:{VISUALIZER_PORT}")
     except Exception as e:
         debug(f"[periodic] send failed: {e}")
+    
+    
 
 
 

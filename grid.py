@@ -17,6 +17,10 @@ class Grid:
         self.min_x = self.max_x = 0
         self.min_y = self.max_y = 0
         self.obstacles: list[tuple[float, float]] = []
+        # Latest robot pose from the most recent scan, in world units / Unity-frame
+        # degrees: {"x", "y", "theta"}. Forwarded to the visualizer so it can draw
+        # the robot's position and orientation. None until the first scan arrives.
+        self.robot_pose: Optional[dict] = None
 
     def get(self, cell: Cell) -> int:
         return self.cells.get(cell, -1)
@@ -75,11 +79,18 @@ class Grid:
     def known_cells(self):
         return self.cells.keys()
     
-    def set_spawn_area(self, center: Coordinate, radius: int):
+    def set_spawn_area(self, center: Cell, radius: int):
+        # `center` is the robot's cell. The robot is physically sitting in these
+        # cells, so carve a guaranteed-free bubble around it -- forcing past any
+        # BUFFER inflation a nearby wall pushed onto them. Without this the BFS
+        # can't leave the start cell and the robot reports "stuck" with only its
+        # own cell reachable. Never erase a real OBSTACLE reading, though.
         for dx in range(-radius, radius + 1):
             for dy in range(-radius, radius + 1):
-                cell = Coordinate(center.x + dx * CELL_SIZE, center.y + dy * CELL_SIZE).to_cell()
-                self.set(cell, FREE)
+                cell = Cell(center.x + dx, center.y + dy)
+                if self.get(cell) == OBSTACLE:
+                    continue
+                self.set(cell, FREE, force=True)
 
     def apply_scan(self, packet:dict):
         for ray in packet.get("rays", []):

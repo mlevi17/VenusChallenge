@@ -24,16 +24,16 @@ class UDPClient:
         self.sock.bind((self.local_host, self.local_port))
         self.sock.settimeout(self.timeout)
 
-    def send_json(self, obj, encoding: str = "utf-8") -> int:
+    def send_json(self, obj, encoding: str = "utf-8", addr: Optional[Tuple[str, int]] = None) -> int:
         payload = json.dumps(obj)
-        return self.send_text(payload, encoding=encoding)
+        return self.send_text(payload, encoding=encoding, addr=addr)
 
-    def send_text(self, text: str, encoding: str = "utf-8") -> int:
-        if self.remote_host is None or self.remote_port is None:
-                raise ValueError("Remote host and port must be specified for sending")
-        else:
-            data = text.encode(encoding)
-            return self.sock.sendto(data, (self.remote_host, self.remote_port))
+    def send_text(self, text: str, encoding: str = "utf-8", addr: Optional[Tuple[str, int]] = None) -> int:
+        host, port = addr if addr is not None else (self.remote_host, self.remote_port)
+        if host is None or port is None:
+            raise ValueError("Remote host and port must be specified for sending")
+        data = text.encode(encoding)
+        return self.sock.sendto(data, (host, port))
     
     def recv_json(self, bufsize: Optional[int] = None, encoding: str = "utf-8") -> Optional[Tuple[object, Tuple[str, int]]]:
         res = self.recv_text(bufsize, encoding=encoding)
