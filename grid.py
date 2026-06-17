@@ -3,7 +3,7 @@ from collections import deque
 import math
 from typing import Iterable, Optional
 
-from helper import debug, angle_to_vector, voxel_ray_cast
+from helper import debug, angle_to_vector, voxel_ray_cast, cliff_bit
 from model import ARM_SIZE, BUFFER_AREA, CELL_SIZE, CELL_TYPE_NAMES, SCAN_RANGE, Cell, OBSTACLE, BUFFER, FREE, UNKNOWN, Coordinate
 
 class Grid:
@@ -93,11 +93,21 @@ class Grid:
                 self.set(cell, FREE, force=True)
 
     def apply_scan(self, packet:dict):
-        for ray in packet.get("rays", []):
-            robot = Coordinate(ray.get("x"), ray.get("z")) #robot center
-            theta = ray.get("theta") # world angle
-            distance = ray.get("distance")
-            is_cliff = ray.get("color", "WHITE") == "BLACK"
+        # Compact scan format: parallel integer arrays (structure-of-arrays) plus
+        # a packed hex cliff bitmask. Pose is per-ray because the robot moves
+        # during the sweep. Units: rx/ry/rd in cm, ra in degrees, rd < 0 = no hit.
+        rx = packet.get("rx", [])
+        ry = packet.get("ry", [])
+        ra = packet.get("ra", [])
+        rd = packet.get("rd", [])
+        cliff_hex = packet.get("rc", "")
+        n = min(len(rx), len(ry), len(ra), len(rd))
+
+        for i in range(n):
+            robot = Coordinate(rx[i], ry[i]) #robot center
+            theta = ra[i] # world angle
+            distance = rd[i]
+            is_cliff = cliff_bit(cliff_hex, i)
 
             dir_x, dir_y = angle_to_vector(theta)
             # The sensor sits at the end of the arm, offset from the robot

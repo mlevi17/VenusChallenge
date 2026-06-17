@@ -60,18 +60,35 @@ def handle_packet(grid, explorer, simulator, packet, addr):
     """
     packet_type = packet.get("type", "unknown")
     sequence = int(packet.get("sequence", 0))
-
+        
     if packet_type == "hello":
+        # The firmware announces itself plus its stored config and waits in
+        # ST_CONFIG. Accept the config as-is (reconfigure=false) so it replies
+        # `ok`; color calibration is unused for exploration. See protocol_parse /
+        # handle_config_cmd in the robot firmware.
         debug(f"[hello] from {simulator.remote_host}:{simulator.remote_port} seq={sequence}")
-        simulator.send_json({"type": "command", "action": "ack", "sequence": sequence}, addr=addr)
+        simulator.send_json({"type": "command", "action": "configure",
+                             "reconfigure": False, "sequence": sequence}, addr=addr)
+        return
+
+    if packet_type == "ok":
+        # configure/commit acknowledged -> leave the handshake and start the run.
+        # `start` flips the firmware into continuous scanning (ST_AWAIT_START -> ST_SCAN).
+        debug(f"[ok] seq={sequence}, sending start")
+        simulator.send_json({"type": "command", "action": "start", "sequence": sequence}, addr=addr)
+        return
+
+    if packet_type in ("ack", "sample"):
+        # Replies to set_distance / calibrate, which we don't issue during
+        # exploration. Nothing to act on.
+        debug(f"[{packet_type}] seq={sequence}")
         return
 
     if packet_type != "scan":
         debug(f"[ignored] type={packet_type} from {simulator.remote_host}:{simulator.remote_port}")
         return
 
-    rays = packet.get("rays", [])
-    if not rays:
+    if not packet.get("rd"):
         debug(f"[scan] empty ray list seq={sequence}, skipping")
         return
 

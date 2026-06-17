@@ -12,6 +12,17 @@ def angle_to_vector(angle_degrees):
     radians = math.radians(angle_degrees)
     return math.sin(radians), math.cos(radians)
 
+def cliff_bit(cliff_hex: str, index: int) -> bool:
+    """Decode ray `index`'s line/cliff flag from the packed hex bitmask.
+
+    The firmware packs one bit per ray, LSB-first within each hex nibble
+    (bit i lives in nibble i//4, position i%4). Out-of-range -> not a cliff.
+    """
+    nibble = index // 4
+    if nibble >= len(cliff_hex):
+        return False
+    return bool((int(cliff_hex[nibble], 16) >> (index % 4)) & 1)
+
 def voxel_ray_cast(origin, direction, max_distance, cell_size):
     cx = origin.x / cell_size
     cy = origin.y / cell_size
